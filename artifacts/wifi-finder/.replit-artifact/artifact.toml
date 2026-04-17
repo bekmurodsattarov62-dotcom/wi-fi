@@ -1,0 +1,27 @@
+kind = "mobile"
+previewPath = "/wifi-finder/"
+title = "WiFi Parol Topuvchi"
+version = "1.0.0"
+id = "artifacts/wifi-finder"
+router = "expo-domain"
+
+[[integratedSkills]]
+name = "expo"
+version = "1.0.0"
+
+[[services]]
+ensurePreviewReachable = "/status"
+name = "expo"
+paths = [ "/wifi-finder/" ]
+localPort = 21378
+
+[services.development]
+run = "pnpm --filter @workspace/wifi-finder run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/wifi-finder", "run", "build" ]
+run = [ "pnpm", "--filter", "@workspace/wifi-finder", "run", "serve" ]
+
+[services.env]
+PORT = "21378"
+BASE_PATH = "/wifi-finder/"
