@@ -1,5 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import * as Location from "expo-location";
 import { router } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -14,7 +15,11 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useColors } from "@/hooks/useColors";
-import type { WifiNetwork } from "@/utils/wifiManager";
+
+export interface WifiNetwork {
+  SSID: string;
+  level: number;
+}
 
 const isAndroid = Platform.OS === "android";
 
@@ -36,47 +41,92 @@ export default function SetupScreen() {
   const [scanning, setScanning] = useState(false);
   const [permDenied, setPermDenied] = useState(false);
   const [selected, setSelected] = useState<WifiNetwork | null>(null);
+  const [permStatus, setPermStatus] = useState<"pending" | "granted" | "denied">("pending");
 
-  const wifiMgr = useRef<any>(null);
-
-  useEffect(() => {
-    if (isAndroid) {
-      import("@/utils/wifiManager.android")
-        .then((m) => {
-          wifiMgr.current = m;
-          doScan(m);
-        })
-        .catch(() => {
-          setNetworks(DEMO_NETWORKS);
-        });
-    } else {
-      setNetworks(DEMO_NETWORKS);
-    }
-  }, []);
+  const wifiMgrRef = useRef<any>(null);
 
   const doScan = useCallback(async (mgr?: any) => {
-    const m = mgr || wifiMgr.current;
-    if (!m) {
+    const m = mgr ?? wifiMgrRef.current;
+    if (!m || !isAndroid) {
       setNetworks(DEMO_NETWORKS);
+      setScanning(false);
       return;
     }
+
     setScanning(true);
     setPermDenied(false);
+
     try {
-      const granted = await m.requestPermissions();
-      if (!granted) {
+      const list: WifiNetwork[] = await m.loadWifiList();
+      const filtered = list
+        .filter((n: WifiNetwork) => n.SSID && n.SSID.trim().length > 0)
+        .sort((a: WifiNetwork, b: WifiNetwork) => b.level - a.level);
+      setNetworks(filtered.length > 0 ? filtered : DEMO_NETWORKS);
+    } catch {
+      setNetworks(DEMO_NETWORKS);
+    }
+
+    setScanning(false);
+  }, []);
+
+  useEffect(() => {
+    if (!isAndroid) {
+      setNetworks(DEMO_NETWORKS);
+      setPermStatus("granted");
+      return;
+    }
+
+    (async () => {
+      setScanning(true);
+
+      // Request location permission first (required for WiFi scan)
+      const { status } = await Location.requestForegroundPermissionsAsync();
+
+      if (status !== "granted") {
         setPermDenied(true);
+        setPermStatus("denied");
         setNetworks(DEMO_NETWORKS);
         setScanning(false);
         return;
       }
-      const list = await m.scanNetworks();
-      setNetworks(list.length > 0 ? list : DEMO_NETWORKS);
-    } catch {
-      setNetworks(DEMO_NETWORKS);
-    }
-    setScanning(false);
+
+      setPermStatus("granted");
+
+      try {
+        const WifiManager = (await import("react-native-wifi-reborn")).default;
+        wifiMgrRef.current = WifiManager;
+
+        const list: WifiNetwork[] = await WifiManager.loadWifiList();
+        const filtered = list
+          .filter((n: any) => n.SSID && n.SSID.trim().length > 0)
+          .sort((a: any, b: any) => b.level - a.level);
+        setNetworks(filtered.length > 0 ? filtered : DEMO_NETWORKS);
+      } catch {
+        setNetworks(DEMO_NETWORKS);
+      }
+
+      setScanning(false);
+    })();
   }, []);
+
+  const handleRefresh = useCallback(async () => {
+    if (!isAndroid) {
+      setNetworks(DEMO_NETWORKS);
+      return;
+    }
+
+    if (!wifiMgrRef.current) {
+      try {
+        const WifiManager = (await import("react-native-wifi-reborn")).default;
+        wifiMgrRef.current = WifiManager;
+      } catch {
+        setNetworks(DEMO_NETWORKS);
+        return;
+      }
+    }
+
+    await doScan();
+  }, [doScan]);
 
   const handleStart = () => {
     if (!selected) return;
@@ -118,7 +168,7 @@ export default function SetupScreen() {
         <View style={[styles.iconBox, { backgroundColor: colors.primary + "25" }]}>
           <Feather name="wifi" size={26} color={colors.primary} />
         </View>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={[styles.title, { color: colors.foreground }]}>
             WiFi Parol Topuvchi
           </Text>
@@ -134,7 +184,7 @@ export default function SetupScreen() {
           Yaqin atrofidagi WiFi tarmoqlar
         </Text>
         <TouchableOpacity
-          onPress={() => doScan()}
+          onPress={handleRefresh}
           style={[styles.scanBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
           disabled={scanning}
         >
@@ -149,12 +199,22 @@ export default function SetupScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Permission warning */}
+      {/* Permission denied warning */}
       {permDenied && (
         <View style={[styles.alert, { backgroundColor: colors.destructive + "15", borderColor: colors.destructive + "40" }]}>
           <Feather name="alert-circle" size={14} color={colors.destructive} />
           <Text style={[styles.alertText, { color: colors.destructive }]}>
-            Joylashuv ruxsati kerak. Sozlamalardan ruxsat bering va qayta urinib ko'ring.
+            Joylashuv ruxsati kerak. Sozlamalar {'>'} Ilovalar {'>'} WiFi Parol Topuvchi {'>'} Ruxsatlar dan joylashuvni yoqing.
+          </Text>
+        </View>
+      )}
+
+      {/* Web/iOS notice */}
+      {!isAndroid && (
+        <View style={[styles.alert, { backgroundColor: colors.primary + "12", borderColor: colors.primary + "30" }]}>
+          <Feather name="info" size={14} color={colors.primary} />
+          <Text style={[styles.alertText, { color: colors.primary }]}>
+            Demo rejim (veb). Haqiqiy WiFi skanerlash faqat Android qurilmada ishlaydi.
           </Text>
         </View>
       )}
@@ -169,7 +229,7 @@ export default function SetupScreen() {
         </View>
       )}
 
-      {/* INNBOX label */}
+      {/* INNBOX count */}
       {!scanning && innboxNets.length > 0 && (
         <Text style={[styles.foundLabel, { color: colors.mutedForeground }]}>
           {innboxNets.length} ta INNBOX tarmoq topildi
@@ -202,6 +262,7 @@ export default function SetupScreen() {
             }}
             activeOpacity={0.75}
           >
+            {/* Signal bars */}
             <View style={styles.signalWrap}>
               {[1, 2, 3, 4].map((b) => (
                 <View
@@ -221,6 +282,7 @@ export default function SetupScreen() {
                 />
               ))}
             </View>
+
             <View style={{ flex: 1 }}>
               <Text
                 style={[
@@ -237,6 +299,8 @@ export default function SetupScreen() {
                 </Text>
               )}
             </View>
+
+            {/* Checkbox */}
             {isSel ? (
               <View style={[styles.check, { backgroundColor: colors.primary }]}>
                 <Feather name="check" size={13} color="#fff" />
@@ -248,7 +312,7 @@ export default function SetupScreen() {
         );
       })}
 
-      {/* Password formula info */}
+      {/* Info box */}
       {selected && (
         <View style={[styles.infoBox, { backgroundColor: colors.card, borderColor: colors.primary + "40" }]}>
           <Text style={[styles.infoTitle, { color: colors.primary }]}>
@@ -269,16 +333,13 @@ export default function SetupScreen() {
           ) : (
             <>
               <Text style={[styles.infoLine, { color: colors.foreground }]}>
-                1-bosqich: 10 xonali son (1000000000–9999999999)
+                1-bosqich: 10 xonali son
               </Text>
               <Text style={[styles.infoLine, { color: colors.foreground }]}>
-                2-bosqich: 9 xonali son (100000000–999999999)
+                2-bosqich: 9 xonali son
               </Text>
               <Text style={[styles.infoLine, { color: colors.foreground }]}>
-                3-bosqich: 8 xonali son (10000000–99999999)
-              </Text>
-              <Text style={[styles.infoEx, { color: colors.mutedForeground }]}>
-                Prefiks yo'q — raqam o'zi parol
+                3-bosqich: 8 xonali son
               </Text>
             </>
           )}
@@ -350,7 +411,10 @@ const styles = StyleSheet.create({
   bar: { width: 4, borderRadius: 2 },
   netName: { fontFamily: "Inter_600SemiBold", fontSize: 14 },
   netTag: { fontFamily: "Inter_400Regular", fontSize: 11, marginTop: 2 },
-  check: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  check: {
+    width: 22, height: 22, borderRadius: 11,
+    alignItems: "center", justifyContent: "center",
+  },
   emptyCheck: { width: 22, height: 22, borderRadius: 11, borderWidth: 2 },
 
   infoBox: { borderRadius: 13, borderWidth: 1.5, padding: 14, gap: 6 },
